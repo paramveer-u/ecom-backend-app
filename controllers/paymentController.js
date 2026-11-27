@@ -7,6 +7,8 @@ const {
   finalizeSuccessfulRazorpayPayment,
   markPaymentFailed,
 } = require('../services/paymentService');
+const { getRazorpayInstance } = require('../config/razorpay');
+const crypto = require('crypto');
 
 /**
  * POST /api/payments/create-order
@@ -89,6 +91,38 @@ const verifyPayment = async (req, res, next) => {
 };
 
 /**
+ * POST /api/payments/simulate-success
+ * Development-only sandbox completion when real Razorpay keys are not configured.
+ */
+const simulateTestPayment = async (req, res, next) => {
+  try {
+    if (getRazorpayInstance() || process.env.NODE_ENV === 'production') {
+      throw new ApiError(403, 'Simulated payments are disabled when live/test Razorpay credentials are configured.');
+    }
+
+    const { razorpay_order_id } = req.body;
+    const simulatedPaymentId = `pay_test_${crypto.randomBytes(7).toString('hex')}`;
+    const simulatedSignature = `sig_test_${crypto.randomBytes(12).toString('hex')}`;
+
+    const result = await finalizeSuccessfulRazorpayPayment({
+      razorpayOrderId: razorpay_order_id,
+      razorpayPaymentId: simulatedPaymentId,
+      razorpaySignature: simulatedSignature,
+      expectedUserId: req.user.id,
+      rawPayload: { simulated: true, method: 'sandbox' },
+    });
+
+    res.json({
+      success: true,
+      message: 'Test payment completed and order confirmed.',
+      data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
  * POST /api/payments/failure
  * Records a client-reported Razorpay payment failure/cancellation for an unpaid pending order.
  */
@@ -154,6 +188,7 @@ const handleWebhook = async (req, res, next) => {
 module.exports = {
   createPaymentOrder,
   verifyPayment,
+  simulateTestPayment,
   recordPaymentFailure,
   handleWebhook,
 };

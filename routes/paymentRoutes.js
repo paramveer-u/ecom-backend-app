@@ -3,6 +3,7 @@ const { body } = require('express-validator');
 const {
   createPaymentOrder,
   verifyPayment,
+  simulateTestPayment,
   recordPaymentFailure,
 } = require('../controllers/paymentController');
 const { authenticate } = require('../middleware/authMiddleware');
@@ -26,6 +27,16 @@ router.post(
     validateRequest,
   ],
   verifyPayment
+);
+
+router.post(
+  '/simulate-success',
+  authenticate,
+  [
+    body('razorpay_order_id').trim().notEmpty().withMessage('razorpay_order_id is required.'),
+    validateRequest,
+  ],
+  simulateTestPayment
 );
 
 router.post('/failure', authenticate, recordPaymentFailure);

@@ -38,10 +38,12 @@ const verifyWebhookSignature = (rawBodyBuffer, signatureHeader) => {
  */
 const createRazorpayPaymentOrder = async ({ orderId, userId }) => {
   const razorpay = getRazorpayInstance();
-  if (!razorpay) {
+  const isSandboxMode = !razorpay;
+
+  if (isSandboxMode && process.env.NODE_ENV === 'production') {
     throw new ApiError(
       503,
-      'Razorpay test credentials (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET) are not configured in backend/.env.'
+      'Razorpay credentials (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET) are not configured on the server.'
     );
   }
 
@@ -78,21 +80,31 @@ const createRazorpayPaymentOrder = async ({ orderId, userId }) => {
       razorpayOrderId: existingPayments[0].razorpay_order_id,
       amount: Math.round(Number(order.total_amount) * 100),
       currency: 'INR',
-      keyId: process.env.RAZORPAY_KEY_ID,
+      keyId: isSandboxMode ? 'rzp_test_sandbox' : process.env.RAZORPAY_KEY_ID,
+      simulated: isSandboxMode,
     };
   }
 
   const amountPaise = Math.round(Number(order.total_amount) * 100);
-  const rzpOrder = await razorpay.orders.create({
-    amount: amountPaise,
-    currency: 'INR',
-    receipt: order.order_number,
-    notes: {
-      electromart_order_id: String(order.id),
-      electromart_order_number: order.order_number,
-      user_id: String(userId),
-    },
-  });
+  const rzpOrder = isSandboxMode
+    ? {
+        id: `order_test_${crypto.randomBytes(7).toString('hex')}`,
+        amount: amountPaise,
+        currency: 'INR',
+        receipt: order.order_number,
+        status: 'created',
+        simulated: true,
+      }
+    : await razorpay.orders.create({
+        amount: amountPaise,
+        currency: 'INR',
+        receipt: order.order_number,
+        notes: {
+          electromart_order_id: String(order.id),
+          electromart_order_number: order.order_number,
+          user_id: String(userId),
+        },
+      });
 
   await pool.query(
     `INSERT INTO payments (order_id, user_id, payment_gateway, razorpay_order_id, amount, currency, status, raw_response)
@@ -106,7 +118,8 @@ const createRazorpayPaymentOrder = async ({ orderId, userId }) => {
     razorpayOrderId: rzpOrder.id,
     amount: rzpOrder.amount,
     currency: rzpOrder.currency,
-    keyId: process.env.RAZORPAY_KEY_ID,
+    keyId: isSandboxMode ? 'rzp_test_sandbox' : process.env.RAZORPAY_KEY_ID,
+    simulated: isSandboxMode,
   };
 };
 
