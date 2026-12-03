@@ -194,11 +194,11 @@ const handleChatMessage = async (req, res, next) => {
     }
 
     const orderBy = isDeals
-      ? 'p.discount_percentage DESC, p.sales_count DESC'
+      ? 'p.discount_percent DESC, p.sales_count DESC'
       : 'p.is_featured DESC, p.sales_count DESC, p.rating_avg DESC';
 
     const [products] = await pool.query(
-      `SELECT p.id, p.name, p.brand, p.price, p.original_price, p.discount_percentage, p.stock_quantity, p.rating_avg,
+      `SELECT p.id, p.name, p.brand, p.price, p.original_price, p.discount_percent, p.stock_quantity, p.rating_avg,
               c.name AS category_name,
               (SELECT pi.image_url FROM product_images pi WHERE pi.product_id = p.id ORDER BY pi.is_primary DESC, pi.sort_order ASC LIMIT 1) AS primary_image
        FROM products p
