@@ -114,14 +114,15 @@ const getDashboard = async (_req, res, next) => {
     );
 
     const [yearlyRevenueSeries] = await pool.query(
-      `SELECT CAST(YEAR(created_at) AS CHAR) AS year,
+      `SELECT YEAR(created_at) AS year_num,
+              CAST(YEAR(created_at) AS CHAR) AS year,
               CAST(YEAR(created_at) AS CHAR) AS label,
               COALESCE(SUM(total_amount), 0) AS revenue,
               COUNT(*) AS orders_count
        FROM orders
        WHERE order_status != 'Cancelled'
-       GROUP BY YEAR(created_at)
-       ORDER BY YEAR(created_at) ASC`
+       GROUP BY year_num, year, label
+       ORDER BY year_num ASC`
     );
 
     res.json({
