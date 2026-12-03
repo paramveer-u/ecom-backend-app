@@ -96,10 +96,11 @@ const handleChatMessage = async (req, res, next) => {
       );
 
       if (myOrders.length === 0) {
+        const firstName = (user.full_name || user.fullName || 'there').split(' ')[0];
         return res.json({
           success: true,
           data: {
-            reply: `Hi ${user.fullName.split(' ')[0]}! You haven't placed any orders yet. Would you like recommendations from our catalog?`,
+            reply: `Hi ${firstName}! You haven't placed any orders yet. Would you like recommendations from our catalog?`,
             orders: [],
             products: [],
             suggestions: ['Best-selling products', 'Top laptops', 'Smartphones under ₹80,000'],
@@ -230,7 +231,8 @@ const handleChatMessage = async (req, res, next) => {
     }
 
     // 5. Greeting / Helpful Default
-    const greetingName = user ? ` ${user.fullName.split(' ')[0]}` : '';
+    const rawName = user ? (user.full_name || user.fullName || '') : '';
+    const greetingName = rawName ? ` ${rawName.split(' ')[0]}` : '';
     return res.json({
       success: true,
       data: {
