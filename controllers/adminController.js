@@ -6,12 +6,41 @@ const { recalculateProductRating } = require('./reviewController');
 
 const getDashboard = async (_req, res, next) => {
   try {
+    const validRevenueFilter = "order_status != 'Cancelled' AND (payment_status = 'PAID' OR payment_method = 'COD')";
+
     const [[revenueRow]] = await pool.query(
-      "SELECT COALESCE(SUM(total_amount), 0) AS total_revenue FROM orders WHERE order_status != 'Cancelled' AND (payment_status = 'PAID' OR payment_method = 'COD')"
+      `SELECT COALESCE(SUM(total_amount), 0) AS total_revenue,
+              COALESCE(AVG(total_amount), 0) AS avg_order_value
+       FROM orders WHERE ${validRevenueFilter}`
     );
-    const [[ordersCountRow]] = await pool.query('SELECT COUNT(*) AS total_orders FROM orders');
-    const [[pendingCountRow]] = await pool.query(
-      "SELECT COUNT(*) AS pending_orders FROM orders WHERE order_status = 'Pending'"
+    const [[dailyRow]] = await pool.query(
+      `SELECT COALESCE(SUM(CASE WHEN ${validRevenueFilter} THEN total_amount ELSE 0 END), 0) AS daily_revenue,
+              COUNT(*) AS orders_today
+       FROM orders WHERE DATE(created_at) = CURDATE()`
+    );
+    const [[monthlyRow]] = await pool.query(
+      `SELECT COALESCE(SUM(CASE WHEN ${validRevenueFilter} THEN total_amount ELSE 0 END), 0) AS monthly_revenue,
+              COUNT(*) AS orders_this_month
+       FROM orders WHERE YEAR(created_at) = YEAR(CURDATE()) AND MONTH(created_at) = MONTH(CURDATE())`
+    );
+    const [[yearlyRow]] = await pool.query(
+      `SELECT COALESCE(SUM(CASE WHEN ${validRevenueFilter} THEN total_amount ELSE 0 END), 0) AS yearly_revenue,
+              COUNT(*) AS orders_this_year
+       FROM orders WHERE YEAR(created_at) = YEAR(CURDATE())`
+    );
+    const [[deliveredTodayRow]] = await pool.query(
+      `SELECT COUNT(*) AS delivered_today_count,
+              COALESCE(SUM(total_amount), 0) AS delivered_today_revenue
+       FROM orders
+       WHERE order_status = 'Delivered' AND DATE(updated_at) = CURDATE()`
+    );
+    const [[ordersSummaryRow]] = await pool.query(
+      `SELECT COUNT(*) AS total_orders,
+              SUM(CASE WHEN order_status = 'Pending' THEN 1 ELSE 0 END) AS pending_orders,
+              SUM(CASE WHEN order_status IN ('Packed', 'Shipped', 'Out for Delivery') THEN 1 ELSE 0 END) AS in_transit_orders,
+              SUM(CASE WHEN order_status = 'Delivered' THEN 1 ELSE 0 END) AS total_delivered,
+              SUM(CASE WHEN order_status = 'Cancelled' THEN 1 ELSE 0 END) AS cancelled_orders
+       FROM orders`
     );
     const [[customersCountRow]] = await pool.query(
       "SELECT COUNT(*) AS total_customers FROM users WHERE role = 'CUSTOMER'"
@@ -19,6 +48,19 @@ const getDashboard = async (_req, res, next) => {
     const [[productsCountRow]] = await pool.query(
       'SELECT COUNT(*) AS total_products FROM products WHERE is_active = 1'
     );
+
+    const [statusBreakdownRows] = await pool.query(
+      `SELECT order_status, COUNT(*) AS count, COALESCE(SUM(total_amount), 0) AS amount
+       FROM orders
+       GROUP BY order_status`
+    );
+    const orderStatusBreakdown = {};
+    for (const row of statusBreakdownRows) {
+      orderStatusBreakdown[row.order_status] = {
+        count: Number(row.count),
+        amount: Number(row.amount),
+      };
+    }
 
     const [lowStockProducts] = await pool.query(
       `SELECT p.id, p.name, p.sku, p.brand, p.stock_quantity, p.low_stock_threshold, p.price, c.name AS category_name
@@ -47,6 +89,18 @@ const getDashboard = async (_req, res, next) => {
        LIMIT 6`
     );
 
+    const [dailyRevenueSeries] = await pool.query(
+      `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day,
+              DATE_FORMAT(created_at, '%d %b') AS label,
+              COALESCE(SUM(total_amount), 0) AS revenue,
+              COUNT(*) AS orders_count
+       FROM orders
+       WHERE order_status != 'Cancelled'
+         AND created_at >= DATE_SUB(CURDATE(), INTERVAL 13 DAY)
+       GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d'), DATE_FORMAT(created_at, '%d %b')
+       ORDER BY day ASC`
+    );
+
     const [monthlyRevenue] = await pool.query(
       `SELECT DATE_FORMAT(created_at, '%Y-%m') AS month,
               DATE_FORMAT(created_at, '%b %Y') AS label,
@@ -54,9 +108,20 @@ const getDashboard = async (_req, res, next) => {
               COUNT(*) AS orders_count
        FROM orders
        WHERE order_status != 'Cancelled'
-         AND created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)
+         AND created_at >= DATE_SUB(NOW(), INTERVAL 12 MONTH)
        GROUP BY DATE_FORMAT(created_at, '%Y-%m'), DATE_FORMAT(created_at, '%b %Y')
        ORDER BY month ASC`
+    );
+
+    const [yearlyRevenueSeries] = await pool.query(
+      `SELECT CAST(YEAR(created_at) AS CHAR) AS year,
+              CAST(YEAR(created_at) AS CHAR) AS label,
+              COALESCE(SUM(total_amount), 0) AS revenue,
+              COUNT(*) AS orders_count
+       FROM orders
+       WHERE order_status != 'Cancelled'
+       GROUP BY YEAR(created_at)
+       ORDER BY YEAR(created_at) ASC`
     );
 
     res.json({
@@ -64,16 +129,31 @@ const getDashboard = async (_req, res, next) => {
       data: {
         stats: {
           totalRevenue: Number(revenueRow.total_revenue),
-          totalOrders: ordersCountRow.total_orders,
-          pendingOrders: pendingCountRow.pending_orders,
+          avgOrderValue: Math.round(Number(revenueRow.avg_order_value)),
+          dailyRevenue: Number(dailyRow.daily_revenue),
+          ordersToday: Number(dailyRow.orders_today),
+          monthlyRevenueTotal: Number(monthlyRow.monthly_revenue),
+          ordersThisMonth: Number(monthlyRow.orders_this_month),
+          yearlyRevenueTotal: Number(yearlyRow.yearly_revenue),
+          ordersThisYear: Number(yearlyRow.orders_this_year),
+          deliveredTodayCount: Number(deliveredTodayRow.delivered_today_count),
+          deliveredTodayRevenue: Number(deliveredTodayRow.delivered_today_revenue),
+          totalOrders: Number(ordersSummaryRow.total_orders),
+          pendingOrders: Number(ordersSummaryRow.pending_orders || 0),
+          inTransitOrders: Number(ordersSummaryRow.in_transit_orders || 0),
+          totalDelivered: Number(ordersSummaryRow.total_delivered || 0),
+          cancelledOrders: Number(ordersSummaryRow.cancelled_orders || 0),
           totalCustomers: customersCountRow.total_customers,
           totalProducts: productsCountRow.total_products,
           lowStockCount: lowStockProducts.length,
         },
+        orderStatusBreakdown,
         lowStockProducts,
         recentOrders,
         bestSellingProducts,
+        dailyRevenueSeries,
         monthlyRevenue,
+        yearlyRevenueSeries,
       },
     });
   } catch (err) {
@@ -206,6 +286,7 @@ const VALID_ORDER_STATUSES = [
   'Pending',
   'Confirmed',
   'Processing',
+  'Packed',
   'Shipped',
   'Out for Delivery',
   'Delivered',
