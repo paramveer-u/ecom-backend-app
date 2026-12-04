@@ -3,6 +3,7 @@ const ApiError = require('../utils/ApiError');
 const { adjustStockWithConn } = require('../services/inventoryService');
 const { cancelOrderWithTransaction } = require('../services/orderService');
 const { recalculateProductRating } = require('./reviewController');
+const { notifyOrderStatusChange } = require('../services/emailService');
 
 const getDashboard = async (_req, res, next) => {
   try {
@@ -310,6 +311,7 @@ const updateOrderStatus = async (req, res, next) => {
         isAdmin: true,
         reason,
       });
+      notifyOrderStatusChange({ orderId, newStatus: 'Cancelled' });
       return res.json({
         success: true,
         message: 'Order cancelled and stock restored.',
@@ -327,13 +329,14 @@ const updateOrderStatus = async (req, res, next) => {
       throw new ApiError(400, 'Cancelled orders cannot be transitioned to another status.');
     }
 
-    // If a COD order is marked Delivered, mark payment as PAID / COD_COLLECTED
+    // Whenever an order is marked Delivered, ensure payment_status is PAID
     let nextPaymentStatus = order.payment_status;
-    if (orderStatus === 'Delivered' && order.payment_method === 'COD') {
+    if (orderStatus === 'Delivered' && order.payment_status !== 'PAID') {
       nextPaymentStatus = 'PAID';
+      const nextGatewayStatus = order.payment_method === 'COD' ? 'COD_COLLECTED' : 'CAPTURED';
       await pool.query(
-        "UPDATE payments SET status = 'COD_COLLECTED', paid_at = NOW() WHERE order_id = ?",
-        [orderId]
+        'UPDATE payments SET status = ?, paid_at = COALESCE(paid_at, NOW()) WHERE order_id = ?',
+        [nextGatewayStatus, orderId]
       );
     }
 
@@ -342,6 +345,8 @@ const updateOrderStatus = async (req, res, next) => {
       nextPaymentStatus,
       orderId,
     ]);
+
+    notifyOrderStatusChange({ orderId, newStatus: orderStatus });
 
     res.json({
       success: true,

@@ -3,6 +3,7 @@ const { pool } = require('../config/db');
 const { getRazorpayInstance } = require('../config/razorpay');
 const ApiError = require('../utils/ApiError');
 const { deductStockForOrder } = require('./inventoryService');
+const { notifyPaymentSuccess } = require('./emailService');
 
 const timingSafeEqualHex = (a, b) => {
   if (!a || !b || a.length !== b.length) return false;
@@ -229,6 +230,8 @@ const finalizeSuccessfulRazorpayPayment = async ({
     );
 
     await conn.commit();
+
+    notifyPaymentSuccess({ orderId: order.id, paymentId: razorpayPaymentId });
 
     return {
       alreadyProcessed: false,

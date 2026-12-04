@@ -1,6 +1,7 @@
 const { pool } = require('../config/db');
 const ApiError = require('../utils/ApiError');
 const { createOrderRecord, cancelOrderWithTransaction } = require('../services/orderService');
+const { notifyOrderPlaced, notifyOrderStatusChange } = require('../services/emailService');
 
 const createOrder = async (req, res, next) => {
   try {
@@ -12,6 +13,8 @@ const createOrder = async (req, res, next) => {
       directItems: items,
       notes,
     });
+
+    notifyOrderPlaced({ orderId: order.orderId });
 
     res.status(201).json({
       success: true,
@@ -87,6 +90,8 @@ const cancelOrder = async (req, res, next) => {
       isAdmin: req.user.role === 'ADMIN',
       reason,
     });
+
+    notifyOrderStatusChange({ orderId, newStatus: 'Cancelled' });
 
     res.json({
       success: true,
